@@ -20,7 +20,9 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/v1/auth/login/")
 
 def create_access_token(data: dict) -> str:
     """
-    Crea un token JWT de acceso con iat, exp y type='access'
+    ✅ MEJORA: Crea un token JWT de acceso con iat, exp y type='access'
+    - Usa SECRET_KEY específica
+    - Tiempo de expiración reducido (15 min por defecto)
     """
     to_encode = data.copy()
     now = datetime.utcnow()
@@ -30,12 +32,15 @@ def create_access_token(data: dict) -> str:
         "iat": now,
         "type": "access",
     })
+    # ✅ Usa SECRET_KEY para access tokens
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
 def create_refresh_token(data: dict) -> str:
     """
-    Crea un token JWT de refresh con iat, exp y type='refresh'
+    ✅ MEJORA: Crea un token JWT de refresh con iat, exp y type='refresh'
+    - Usa REFRESH_SECRET_KEY separada (mayor seguridad)
+    - Tiempo de expiración largo (7 días por defecto)
     """
     to_encode = data.copy()
     now = datetime.utcnow()
@@ -45,15 +50,19 @@ def create_refresh_token(data: dict) -> str:
         "iat": now,
         "type": "refresh",
     })
-    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+    # ✅ MEJORA: Usa REFRESH_SECRET_KEY separada
+    return jwt.encode(to_encode, settings.REFRESH_SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
 def decode_refresh_token(token: str) -> dict:
     """
-    Decodifica y valida un refresh token (type='refresh')
+    ✅ MEJORA: Decodifica y valida un refresh token (type='refresh')
+    - Usa REFRESH_SECRET_KEY para validación
+    - Verifica que el tipo sea 'refresh'
     """
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        # ✅ MEJORA: Usa REFRESH_SECRET_KEY para decodificar
+        payload = jwt.decode(token, settings.REFRESH_SECRET_KEY, algorithms=[settings.ALGORITHM])
         if payload.get("type") != "refresh":
             raise JWTError("Token type is not refresh")
         return payload
@@ -72,10 +81,10 @@ async def authenticate_user(username: str, password: str) -> Dict:
     """
     try:
         query = """
-            SELECT usuario_id, nombre_usuario, correo, contrasena,
-                   nombre, apellido, es_activo
-            FROM usuario
-            WHERE nombre_usuario = ? AND es_eliminado = 0
+        SELECT usuario_id, nombre_usuario, correo, contrasena,
+               nombre, apellido, es_activo
+        FROM usuario
+        WHERE nombre_usuario = ? AND es_eliminado = 0
         """
         user = execute_auth_query(query, (username,))
 
@@ -93,9 +102,9 @@ async def authenticate_user(username: str, password: str) -> Dict:
 
         # Actualizar fecha último acceso
         update_query = """
-            UPDATE usuario
-            SET fecha_ultimo_acceso = GETDATE()
-            WHERE usuario_id = ?
+        UPDATE usuario
+        SET fecha_ultimo_acceso = GETDATE()
+        WHERE usuario_id = ?
         """
         execute_auth_query(update_query, (user['usuario_id'],))
 
@@ -127,6 +136,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> Dict:
     )
 
     try:
+        # ✅ Usa SECRET_KEY para validar access tokens
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
         token_data = TokenPayload(**payload)
 
@@ -143,9 +153,9 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> Dict:
         raise credentials_exception
 
     query = """
-        SELECT usuario_id, nombre_usuario, correo, nombre, apellido, es_activo
-        FROM usuario
-        WHERE nombre_usuario = ? AND es_eliminado = 0
+    SELECT usuario_id, nombre_usuario, correo, nombre, apellido, es_activo
+    FROM usuario
+    WHERE nombre_usuario = ? AND es_eliminado = 0
     """
     user = execute_auth_query(query, (username,))
 
@@ -165,7 +175,9 @@ async def get_current_user_from_refresh(
     refresh_token: Optional[str] = Cookie(None, alias=settings.REFRESH_COOKIE_NAME)
 ) -> Dict:
     """
-    Obtiene el usuario actual validando el refresh token de la cookie
+    ✅ MEJORA: Obtiene el usuario actual validando el refresh token de la cookie
+    - Usa REFRESH_SECRET_KEY para validación
+    - Verifica que el token sea de tipo 'refresh'
     """
     if not refresh_token:
         raise HTTPException(
@@ -186,9 +198,9 @@ async def get_current_user_from_refresh(
         username = token_data.sub
 
         query = """
-            SELECT usuario_id, nombre_usuario, correo, nombre, apellido, es_activo
-            FROM usuario
-            WHERE nombre_usuario = ? AND es_eliminado = 0
+        SELECT usuario_id, nombre_usuario, correo, nombre, apellido, es_activo
+        FROM usuario
+        WHERE nombre_usuario = ? AND es_eliminado = 0
         """
         user = execute_auth_query(query, (username,))
 
