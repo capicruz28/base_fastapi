@@ -349,6 +349,11 @@ class TokenPayload(BaseModel):
             raise ValueError('El tipo de token debe ser "access" o "refresh"')
         
         return valor
+    
+    # ✅ NUEVO: Schema para refresh desde móvil
+    class RefreshTokenRequest(BaseModel):
+        """Schema para recibir refresh token en el body (clientes móviles)"""
+        refresh_token: str = Field(..., description="Refresh token JWT")
 
     class Config:
         """Configuración de Pydantic para el schema."""

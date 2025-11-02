@@ -16,7 +16,10 @@ def execute_query(query: str, params: tuple = (), connection_type: DatabaseConne
             return [dict(zip(columns, row)) for row in cursor.fetchall()]
         except Exception as e:
             logger.error(f"Error en execute_query: {str(e)}")
-            raise DatabaseError(status_code=500, detail=f"Error en la consulta: {str(e)}")
+            raise DatabaseError(
+                detail=f"Error en la consulta: {str(e)}",
+                internal_code="DB_QUERY_ERROR"
+            )
         finally:
             cursor.close()
 
@@ -42,7 +45,10 @@ def execute_auth_query(query: str, params: tuple = ()) -> Dict[str, Any]:
 
         except Exception as e:
             logger.error(f"Error en execute_auth_query: {str(e)}")
-            raise DatabaseError(status_code=500, detail=f"Error en la autenticación: {str(e)}")
+            raise DatabaseError(
+                detail=f"Error en la autenticación: {str(e)}",
+                internal_code="DB_AUTH_ERROR"
+            )
         finally:
             if cursor:
                 cursor.close()
@@ -78,8 +84,8 @@ def execute_insert(query: str, params: tuple = (), connection_type: DatabaseConn
             conn.rollback()
             logger.error(f"Error en execute_insert: {str(e)}")
             raise DatabaseError(
-                status_code=500,
-                detail=f"Error en la inserción: {str(e)}"
+                detail=f"Error en la inserción: {str(e)}",
+                internal_code="DB_INSERT_ERROR"
             )
         finally:
             cursor.close()                
@@ -113,8 +119,8 @@ def execute_update(query: str, params: tuple = (), connection_type: DatabaseConn
             conn.rollback()
             logger.error(f"Error en execute_update: {str(e)}")
             raise DatabaseError(
-                status_code=500,
-                detail=f"Error en la actualización: {str(e)}"
+                detail=f"Error en la actualización: {str(e)}",
+                internal_code="DB_UPDATE_ERROR"
             )
         finally:
             cursor.close()
@@ -135,7 +141,10 @@ def execute_procedure(procedure_name: str, connection_type: DatabaseConnection =
             return results
         except Exception as e:
             logger.error(f"Error en execute_procedure: {str(e)}")
-            raise DatabaseError(status_code=500, detail=f"Error en el procedimiento: {str(e)}")
+            raise DatabaseError(
+                detail=f"Error en el procedimiento: {str(e)}",
+                internal_code="DB_PROCEDURE_ERROR"
+            )
         finally:
             cursor.close()
 
@@ -162,7 +171,10 @@ def execute_procedure_params(
             return results
         except Exception as e:
             logger.error(f"Error en execute_procedure_params: {str(e)}")
-            raise DatabaseError(status_code=500, detail=f"Error en el procedimiento: {str(e)}")
+            raise DatabaseError(
+                detail=f"Error en el procedimiento: {str(e)}",
+                internal_code="DB_PROCEDURE_PARAMS_ERROR"
+            )
         finally:
             cursor.close()
 
@@ -185,11 +197,17 @@ def execute_transaction(
 
     except pyodbc.Error as db_err:
         logger.error(f"Error de base de datos (pyodbc) en transacción: {db_err}", exc_info=True)
-        raise DatabaseError(status_code=500, detail=f"Error DB en transacción: {str(db_err)}")
+        raise DatabaseError(
+            detail=f"Error DB en transacción: {str(db_err)}",
+            internal_code="DB_TRANSACTION_ERROR"
+        )
 
     except Exception as e:
         logger.error(f"Error inesperado (no pyodbc) en transacción: {e}", exc_info=True)
-        raise DatabaseError(status_code=500, detail=f"Error inesperado en transacción: {str(e)}")
+        raise DatabaseError(
+            detail=f"Error inesperado en transacción: {str(e)}",
+            internal_code="DB_TRANSACTION_UNEXPECTED_ERROR"
+        )
 
 # Consulta para obtener usuarios paginados con sus roles, filtrando eliminados y buscando
 SELECT_USUARIOS_PAGINATED = """
@@ -503,3 +521,83 @@ GET_MAX_ORDEN_FOR_ROOT = """
     FROM menu
     WHERE area_id = ? AND padre_menu_id IS NULL;
 """
+
+# ============================================
+# QUERIES PARA REFRESH TOKENS (PERSISTENCIA)
+# ============================================
+
+INSERT_REFRESH_TOKEN = """
+INSERT INTO refresh_tokens (
+    usuario_id, token_hash, expires_at, client_type, ip_address, user_agent
+)
+OUTPUT INSERTED.token_id, INSERTED.created_at
+VALUES (?, ?, ?, ?, ?, ?);
+"""
+
+GET_REFRESH_TOKEN_BY_HASH = """
+SELECT 
+    token_id, usuario_id, token_hash, expires_at, 
+    is_revoked, created_at, client_type
+FROM refresh_tokens
+WHERE token_hash = ? AND is_revoked = 0 AND expires_at > GETDATE();
+"""
+
+REVOKE_REFRESH_TOKEN = """
+UPDATE refresh_tokens
+SET is_revoked = 1, revoked_at = GETDATE()
+OUTPUT INSERTED.token_id, INSERTED.is_revoked
+WHERE token_hash = ?;
+"""
+
+REVOKE_REFRESH_TOKEN_BY_USER = """
+UPDATE refresh_tokens
+SET is_revoked = 1, revoked_at = GETDATE()
+OUTPUT INSERTED.token_id, INSERTED.is_revoked
+WHERE token_hash = ? AND usuario_id = ?;
+"""
+
+REVOKE_ALL_USER_TOKENS = """
+UPDATE refresh_tokens
+SET is_revoked = 1, revoked_at = GETDATE()
+WHERE usuario_id = ? AND is_revoked = 0;
+"""
+
+DELETE_EXPIRED_TOKENS = """
+DELETE FROM refresh_tokens
+WHERE expires_at < GETDATE() OR is_revoked = 1;
+"""
+
+GET_ACTIVE_SESSIONS_BY_USER = """
+SELECT 
+    token_id, client_type, ip_address, created_at, expires_at
+FROM refresh_tokens
+WHERE usuario_id = ? AND is_revoked = 0 AND expires_at > GETDATE()
+ORDER BY created_at DESC;
+"""
+
+# --- NUEVAS QUERIES PARA ADMINISTRACIÓN DE SESIONES ---
+
+GET_ALL_ACTIVE_SESSIONS = """
+SELECT 
+    rt.token_id, 
+    rt.usuario_id,
+    u.nombre_usuario, 
+    u.nombre,
+    u.apellido,
+    rt.client_type, 
+    rt.ip_address, 
+    rt.created_at, 
+    rt.expires_at
+FROM refresh_tokens rt
+JOIN usuario u ON rt.usuario_id = u.usuario_id
+WHERE rt.is_revoked = 0 AND rt.expires_at > GETDATE()
+ORDER BY rt.created_at DESC;
+"""
+
+REVOKE_REFRESH_TOKEN_BY_ID = """
+UPDATE refresh_tokens
+SET is_revoked = 1, revoked_at = GETDATE()
+OUTPUT INSERTED.token_id, INSERTED.is_revoked, INSERTED.usuario_id
+WHERE token_id = ? AND is_revoked = 0;
+"""
+# --- FIN DE NUEVAS QUERIES ---
